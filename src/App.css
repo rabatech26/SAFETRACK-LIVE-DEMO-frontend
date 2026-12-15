@@ -1,0 +1,299 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f1f5f9;
+  color: #172b42;
+}
+
+.app {
+  min-height: 100vh;
+  text-align: center;
+}
+
+.header {
+  background: #092b4c;
+  color: white;
+  padding: 30px 15px;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: 4px;
+}
+
+.header p {
+  margin: 8px 0;
+  letter-spacing: 3px;
+}
+
+.header-label {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  color: #a9d5f7;
+}
+
+main {
+  max-width: 800px;
+  margin: auto;
+  padding: 35px 18px;
+}
+
+main > h2 {
+  color: #092b4c;
+}
+
+.subtitle {
+  color: #64748b;
+  margin-bottom: 30px;
+}
+
+.monitor {
+  background: white;
+  max-width: 550px;
+  margin: auto;
+  padding: 28px;
+  border-radius: 16px;
+  box-shadow: 0 8px 30px #0000000c;
+}
+
+.monitor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.monitor-heading h3 {
+  margin: 0;
+}
+
+.monitor-dot {
+  width: 10px;
+  height: 10px;
+  background: #16a34a;
+  border-radius: 50%;
+}
+
+.monitor-message {
+  color: #64748b;
+  font-size: 14px;
+  margin: 20px 0;
+}
+
+.status-card {
+  padding: 30px 15px;
+  border-radius: 12px;
+  margin: 20px 0;
+  border: 1px solid transparent;
+  transition: 0.3s ease;
+}
+
+.status-label {
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 1.5px;
+}
+
+.status-card h2 {
+  font-size: 27px;
+  margin: 15px 0;
+  overflow-wrap: anywhere;
+}
+
+.status-card p {
+  margin-bottom: 0;
+  font-size: 14px;
+}
+
+.status-normal {
+  background: #ecfdf3;
+  color: #15803d;
+  border-color: #bbf7d0;
+}
+
+.status-information {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.status-caution {
+  background: #fff7ed;
+  color: #c2410c;
+  border-color: #fed7aa;
+}
+
+.status-danger {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.status-uncertain {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.processing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #2563eb;
+  font-size: 14px;
+  margin: 20px;
+}
+
+.loader {
+  width: 16px;
+  height: 16px;
+  border: 3px solid #bfdbfe;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.control-area {
+  margin: 25px 0;
+}
+
+button {
+  border: none;
+  padding: 15px 28px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+button:hover {
+  transform: translateY(-2px);
+}
+
+.start-button {
+  background: #15803d;
+  color: white;
+}
+
+.start-button:hover {
+  background: #166534;
+}
+
+.stop-button {
+  background: #b91c1c;
+  color: white;
+}
+
+.stop-button:hover {
+  background: #991b1b;
+}
+
+.monitor-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.risk-alert {
+  max-width: 550px;
+  margin: 25px auto;
+  padding: 25px;
+  border-radius: 12px;
+  border: 1px solid;
+  animation: alertAppear 0.3s ease;
+}
+
+@keyframes alertAppear {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.risk-alert h2 {
+  font-size: 20px;
+}
+
+.risk-alert h3 {
+  font-size: 23px;
+}
+
+.risk-alert p {
+  line-height: 1.6;
+}
+
+.alert-advice {
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.dismiss-button {
+  background: #092b4c;
+  color: white;
+  margin-top: 10px;
+}
+
+.privacy-note {
+  max-width: 550px;
+  margin: 25px auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.privacy-note span {
+  font-size: 20px;
+}
+
+footer {
+  margin-top: 40px;
+  padding: 25px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  main {
+    padding: 25px 12px;
+  }
+
+  .monitor {
+    padding: 22px 15px;
+  }
+
+  .status-card h2 {
+    font-size: 23px;
+  }
+
+  .monitor-footer {
+    flex-direction: column;
+  }
+}

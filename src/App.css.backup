@@ -1,0 +1,70 @@
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f3f6fa;
+}
+
+.app {
+  min-height: 100vh;
+  text-align: center;
+}
+
+header {
+  background: #092b4c;
+  color: white;
+  padding: 25px;
+}
+
+header h1 {
+  margin: 0;
+  letter-spacing: 3px;
+}
+
+header p {
+  margin-bottom: 0;
+  letter-spacing: 2px;
+}
+
+main {
+  padding: 35px 15px;
+}
+
+.connection {
+  margin: 25px auto;
+  font-weight: bold;
+}
+
+.connection span {
+  color: green;
+}
+
+.monitor {
+  background: white;
+  max-width: 450px;
+  margin: auto;
+  padding: 30px 20px;
+  border-radius: 12px;
+  box-shadow: 0 4px 15px #00000012;
+}
+
+button {
+  background: #092b4c;
+  color: white;
+  border: none;
+  padding: 14px 25px;
+  border-radius: 8px;
+  margin-top: 20px;
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+footer {
+  margin-top: 50px;
+  padding: 20px;
+  color: #666;
+}

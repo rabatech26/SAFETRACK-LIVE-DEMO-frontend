@@ -1,0 +1,393 @@
+import { useState, useRef, useEffect } from "react";
+import "./App.css";
+
+const API_URL = "http://127.0.0.1:8000";
+const RECORDING_DURATION = 35000;
+
+function App() {
+  // ==========================================
+  // APPLICATION STATES
+  // ==========================================
+
+  const [isListening, setIsListening] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  const [message, setMessage] = useState("Microphone is inactive.");
+
+  const [transcription, setTranscription] = useState("");
+  const [systemStatus, setSystemStatus] = useState("NORMAL");
+  const [alert, setAlert] = useState(null);
+
+  // ==========================================
+  // REFERENCES
+  // ==========================================
+
+  const mediaRecorderRef = useRef(null);
+  const streamRef = useRef(null);
+
+  const shouldContinueRef = useRef(false);
+  const recordingTimerRef = useRef(null);
+
+  // ==========================================
+  // AUDIO UPLOAD + AI ANALYSIS
+  // ==========================================
+
+  const uploadAudio = async (audioBlob) => {
+    if (!audioBlob || audioBlob.size < 1000) {
+      console.log("Audio segment too small. Skipping.");
+      return;
+    }
+
+    try {
+      setIsProcessing(true);
+      setMessage("Analyzing conversation...");
+
+      const formData = new FormData();
+
+      formData.append(
+        "audio",
+        audioBlob,
+        "conversation.webm"
+      );
+
+      const response = await fetch(
+        `${API_URL}/upload-audio`,
+        {
+          method: "POST",
+          body: formData
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.detail || "Audio processing failed"
+        );
+      }
+
+      if (!result.success || !result.analysis) {
+        throw new Error("Invalid analysis response");
+      }
+
+      const analysis = result.analysis;
+
+      // Save transcription
+      if (result.transcription) {
+        setTranscription(result.transcription);
+      }
+
+      // Save system status
+      setSystemStatus(
+        analysis.system_status || "NORMAL"
+      );
+
+      // Show alerts only when risk is detected
+      if (
+        analysis.system_status === "HIGH ATTENTION" ||
+        analysis.system_status === "CAUTION"
+      ) {
+        setAlert({
+          status: analysis.system_status,
+          message: analysis.alert || "Possible risk detected."
+        });
+      }
+
+      console.log("SAFETRACK ANALYSIS:", result);
+
+      setMessage("Protection is active. Listening...");
+
+    } catch (error) {
+      console.error("AUDIO PROCESSING ERROR:", error);
+
+      setMessage(
+        `Audio processing failed: ${error.message}`
+      );
+
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // ==========================================
+  // RECORD NEXT AUDIO SEGMENT
+  // ==========================================
+
+  const startNextRecording = () => {
+    if (
+      !shouldContinueRef.current ||
+      !streamRef.current
+    ) {
+      return;
+    }
+
+    try {
+      const chunks = [];
+
+      const recorder = new MediaRecorder(
+        streamRef.current,
+        {
+          mimeType: "audio/webm"
+        }
+      );
+
+      mediaRecorderRef.current = recorder;
+
+      // Capture audio data
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          chunks.push(event.data);
+        }
+      };
+
+      // Process completed audio file
+      recorder.onstop = async () => {
+        const audioBlob = new Blob(chunks, {
+          type: recorder.mimeType || "audio/webm"
+        });
+
+        console.log(
+          "Completed audio segment:",
+          audioBlob.size,
+          "bytes"
+        );
+
+        // Upload and wait for AI analysis
+        await uploadAudio(audioBlob);
+
+        // Start next recording after processing
+        if (shouldContinueRef.current) {
+          startNextRecording();
+        }
+      };
+
+      recorder.onerror = (event) => {
+        console.error("RECORDER ERROR:", event.error);
+
+        setMessage("Microphone recording error.");
+
+        stopProtection();
+      };
+
+      recorder.start();
+
+      console.log("Audio recording started.");
+
+      recordingTimerRef.current = setTimeout(() => {
+        if (recorder.state === "recording") {
+          recorder.stop();
+        }
+      }, RECORDING_DURATION);
+
+    } catch (error) {
+      console.error("RECORDING ERROR:", error);
+
+      setMessage("Unable to start audio recording.");
+
+      stopProtection();
+    }
+  };
+
+  // ==========================================
+  // START PROTECTION
+  // ==========================================
+
+  const startProtection = async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error(
+          "Browser microphone access is unavailable."
+        );
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+
+      streamRef.current = stream;
+
+      shouldContinueRef.current = true;
+
+      setIsListening(true);
+      setIsProcessing(false);
+
+      setMessage("Protection is active. Listening...");
+
+      setTranscription("");
+      setSystemStatus("NORMAL");
+      setAlert(null);
+
+      // Start first recording segment
+      startNextRecording();
+
+    } catch (error) {
+      console.error("MICROPHONE ERROR:", error);
+
+      setMessage(
+        error.message ||
+        "Microphone permission denied or unavailable."
+      );
+
+      setIsListening(false);
+    }
+  };
+
+  // ==========================================
+  // STOP PROTECTION
+  // ==========================================
+
+  const stopProtection = () => {
+    // Prevent another recording cycle
+    shouldContinueRef.current = false;
+
+    // Cancel recording timer
+    if (recordingTimerRef.current) {
+      clearTimeout(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+
+    // Stop current recorder
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state === "recording"
+    ) {
+      mediaRecorderRef.current.stop();
+    }
+
+    // Stop microphone
+    if (streamRef.current) {
+      streamRef.current
+        .getTracks()
+        .forEach((track) => track.stop());
+
+      streamRef.current = null;
+    }
+
+    setIsListening(false);
+    setMessage("Microphone is inactive.");
+  };
+
+  // ==========================================
+  // CLEANUP
+  // ==========================================
+
+  useEffect(() => {
+    return () => {
+      shouldContinueRef.current = false;
+
+      if (recordingTimerRef.current) {
+        clearTimeout(recordingTimerRef.current);
+      }
+
+      if (mediaRecorderRef.current?.state === "recording") {
+        mediaRecorderRef.current.stop();
+      }
+
+      if (streamRef.current) {
+        streamRef.current
+          .getTracks()
+          .forEach((track) => track.stop());
+      }
+    };
+  }, []);
+
+  // ==========================================
+  // USER INTERFACE
+  // ==========================================
+
+  return (
+    <div className="app">
+
+      <header>
+        <h1>SAFETRACK</h1>
+        <p>WAKALA GUARD</p>
+      </header>
+
+      <main>
+
+        <h2>Live Conversation Protection</h2>
+
+        {/* CONVERSATION MONITOR */}
+
+        <div className="monitor">
+
+          <h3>Conversation Monitor</h3>
+
+          <p>{message}</p>
+
+          <h3>System Status</h3>
+
+          <p>{systemStatus}</p>
+
+          {isProcessing && (
+            <p>AI is analyzing the latest audio...</p>
+          )}
+
+          {!isListening ? (
+
+            <button
+              onClick={startProtection}
+            >
+              START PROTECTION
+            </button>
+
+          ) : (
+
+            <button
+              onClick={stopProtection}
+            >
+              STOP PROTECTION
+            </button>
+
+          )}
+
+        </div>
+
+        {/* RISK ALERT */}
+
+        {alert && (
+
+          <div className="risk-alert">
+
+            <h2>{alert.status}</h2>
+
+            <p>{alert.message}</p>
+
+            <button
+              onClick={() => setAlert(null)}
+            >
+              DISMISS ALERT
+            </button>
+
+          </div>
+
+        )}
+
+        {/* TRANSCRIPTION */}
+
+        <div className="transcription">
+
+          <h3>Latest Conversation Transcription</h3>
+
+          <p>
+            {transcription ||
+              "No conversation detected yet."}
+          </p>
+
+        </div>
+
+      </main>
+
+      <footer>
+        SAFETRACK Technologies | Proof of Concept
+      </footer>
+
+    </div>
+  );
+}
+
+export default App;
