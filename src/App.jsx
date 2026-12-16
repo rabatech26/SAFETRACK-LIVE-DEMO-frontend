@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import "./App.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
-const RECORDING_DURATION = 35000;
+const ANALYSIS_INTERVAL = 90 * 1000;
 
 function App() {
   const [isListening, setIsListening] = useState(false);
@@ -12,10 +12,15 @@ function App() {
   const [systemStatus, setSystemStatus] = useState("NORMAL");
   const [alert, setAlert] = useState(null);
 
-  const mediaRecorderRef = useRef(null);
-  const streamRef = useRef(null);
   const shouldContinueRef = useRef(false);
-  const recordingTimerRef = useRef(null);
+
+  const recognitionRef = useRef(null);
+  const transcriptBufferRef = useRef("");
+  const analysisQueueRef = useRef([]);
+  const isAnalyzingRef = useRef(false);
+
+  const intervalRef = useRef(null);
+  const restartTimerRef = useRef(null);
 
   const audioContextRef = useRef(null);
   const previousRiskRef = useRef("NORMAL");
@@ -112,166 +117,147 @@ function App() {
   };
 
   // ==========================================
-  // AUDIO UPLOAD + AI ANALYSIS
+  // TEXT ANALYSIS QUEUE
   // ==========================================
 
-  const uploadAudio = async (audioBlob) => {
-    if (!audioBlob || audioBlob.size < 1000) {
-      console.log("Audio segment too small. Skipping.");
-      return;
-    }
+  const processTranscriptQueue = async () => {
+    if (isAnalyzingRef.current) return;
+
+    isAnalyzingRef.current = true;
+    setIsProcessing(true);
 
     try {
-      setIsProcessing(true);
-      setMessage("AI is analyzing the conversation...");
+      while (analysisQueueRef.current.length > 0) {
+        const transcript = analysisQueueRef.current.shift();
 
-      const formData = new FormData();
+        if (!transcript || !transcript.trim()) continue;
 
-      formData.append(
-        "audio",
-        audioBlob,
-        "conversation.webm"
-      );
-
-      const response = await fetch(
-        `${API_URL}/upload-audio`,
-        {
-          method: "POST",
-          body: formData
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          result.detail || "Audio processing failed"
+        console.log(
+          "SAFETRACK: Sending 90-second transcript for analysis."
         );
+
+        try {
+          const response = await fetch(`${API_URL}/analyze-text`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              conversation: transcript
+            })
+          });
+
+          const result = await response.json();
+
+          if (!response.ok) {
+            throw new Error(
+              result.detail || "Text analysis failed"
+            );
+          }
+
+          if (!result.success || !result.system_status) {
+            throw new Error("Invalid text analysis response");
+          }
+
+          // /analyze-text returns analysis fields directly.
+          updateRiskStatus(result);
+
+          console.log("SAFETRACK TEXT ANALYSIS:", {
+            status: result.system_status,
+            prediction: result.ml_prediction,
+            contextualRisk: result.contextual_risk,
+            alert: result.alert
+          });
+
+          if (shouldContinueRef.current) {
+            setMessage(
+              "Analysis complete. Monitoring conversation."
+            );
+          }
+
+        } catch (error) {
+          console.error("TEXT ANALYSIS ERROR:", error);
+
+          setSystemStatus("TRANSCRIPTION UNCERTAIN");
+          setAlert(null);
+
+          previousRiskRef.current = "TRANSCRIPTION UNCERTAIN";
+
+          if (shouldContinueRef.current) {
+            setMessage(
+              "Text analysis failed. Monitoring continues."
+            );
+          }
+        }
       }
-
-      if (!result.success || !result.analysis) {
-        throw new Error("Invalid analysis response");
-      }
-
-      // Transcript remains hidden from the user.
-      // Backend still uses it for AI analysis.
-      updateRiskStatus(result.analysis);
-
-      console.log("SAFETRACK RISK ANALYSIS:", {
-        status: result.analysis.system_status,
-        alert: result.analysis.alert
-      });
-
-      setMessage("Protection is active. Monitoring conversation.");
-
-    } catch (error) {
-      console.error("AUDIO PROCESSING ERROR:", error);
-
-      setSystemStatus("TRANSCRIPTION UNCERTAIN");
-      setAlert(null);
-
-      // Do not classify failed transcription as NORMAL.
-      previousRiskRef.current = "TRANSCRIPTION UNCERTAIN";
-
-      setMessage(
-        "Unable to analyze audio. Please check the connection."
-      );
-
     } finally {
+      isAnalyzingRef.current = false;
       setIsProcessing(false);
+
+      // Handle anything queued while the previous request was running.
+      if (analysisQueueRef.current.length > 0) {
+        processTranscriptQueue();
+      } else if (shouldContinueRef.current) {
+        setMessage("Protection is active. Listening...");
+      }
     }
   };
 
   // ==========================================
-  // RECORD NEXT AUDIO SEGMENT
+  // SUBMIT ONE TRANSCRIPT WINDOW
   // ==========================================
 
-  const startNextRecording = () => {
+  const submitTranscriptWindow = () => {
+    const transcript = transcriptBufferRef.current.trim();
+
+    // Clear the current window before processing.
+    transcriptBufferRef.current = "";
+
+    if (!transcript) {
+      console.log(
+        "SAFETRACK: No recognized speech in this 90-second window."
+      );
+      return;
+    }
+
+    console.log(
+      "SAFETRACK: 90-second transcript collected:",
+      transcript.length,
+      "characters"
+    );
+
+    analysisQueueRef.current.push(transcript);
+
+    processTranscriptQueue();
+  };
+
+  // ==========================================
+  // WEB SPEECH API
+  // ==========================================
+
+  const startSpeechRecognition = () => {
     if (
       !shouldContinueRef.current ||
-      !streamRef.current
+      !recognitionRef.current
     ) {
       return;
     }
 
     try {
-      const chunks = [];
-
-      const mimeType = MediaRecorder.isTypeSupported(
-        "audio/webm;codecs=opus"
-      )
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "";
-
-      if (!mimeType) {
-        throw new Error(
-          "This browser does not support WebM audio recording."
-        );
-      }
-
-      const recorder = new MediaRecorder(
-        streamRef.current,
-        { mimeType }
-      );
-
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          chunks.push(event.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        const audioBlob = new Blob(chunks, {
-          type: recorder.mimeType || mimeType
-        });
-
-        console.log(
-          "Audio segment captured:",
-          audioBlob.size,
-          "bytes"
-        );
-
-        if (!shouldContinueRef.current) {
-          return;
-        }
-
-        await uploadAudio(audioBlob);
-
-        if (shouldContinueRef.current) {
-          startNextRecording();
-        }
-      };
-
-      recorder.onerror = (event) => {
-        console.error("RECORDER ERROR:", event.error);
-
-        setMessage("Microphone recording error.");
-
-        stopProtection();
-      };
-
-      recorder.start();
-
-      console.log("Audio recording started.");
-
-      recordingTimerRef.current = setTimeout(() => {
-        if (recorder.state === "recording") {
-          recorder.stop();
-        }
-      }, RECORDING_DURATION);
-
+      recognitionRef.current.start();
     } catch (error) {
-      console.error("RECORDING ERROR:", error);
-
-      setMessage(
-        `Unable to start recording: ${error.message}`
+      console.warn(
+        "Speech recognition restart scheduled:",
+        error.message
       );
 
-      stopProtection();
+      if (shouldContinueRef.current) {
+        clearTimeout(restartTimerRef.current);
+
+        restartTimerRef.current = setTimeout(() => {
+          startSpeechRecognition();
+        }, 1000);
+      }
     }
   };
 
@@ -281,13 +267,19 @@ function App() {
 
   const startProtection = async () => {
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
+      const SpeechRecognition =
+        window.SpeechRecognition ||
+        window.webkitSpeechRecognition;
+
+      if (!SpeechRecognition) {
         throw new Error(
-          "Browser microphone access is unavailable."
+          "Web Speech API is not supported by this browser."
         );
       }
 
-      // Unlock browser audio while the user clicks START.
+      if (shouldContinueRef.current) return;
+
+      // Unlock warning sound audio.
       const AudioContext =
         window.AudioContext || window.webkitAudioContext;
 
@@ -301,37 +293,122 @@ function App() {
         }
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
+      // Create a fresh recognition instance.
+      const recognition = new SpeechRecognition();
 
-      streamRef.current = stream;
+      recognition.lang = "sw-TZ";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        console.log("SAFETRACK: Speech recognition started.");
+        setMessage("Protection is active. Listening...");
+      };
+
+      recognition.onresult = (event) => {
+        // Only append final results, never interim fragments.
+        for (
+          let index = event.resultIndex;
+          index < event.results.length;
+          index++
+        ) {
+          const speechResult = event.results[index];
+
+          if (speechResult.isFinal) {
+            const recognizedText =
+              speechResult[0].transcript.trim();
+
+            if (
+              recognizedText &&
+              shouldContinueRef.current
+            ) {
+              transcriptBufferRef.current +=
+                recognizedText + " ";
+
+              console.log(
+                "SAFETRACK FINAL SPEECH:",
+                recognizedText
+              );
+            }
+          }
+        }
+      };
+
+      recognition.onerror = (event) => {
+        console.error(
+          "SPEECH RECOGNITION ERROR:",
+          event.error
+        );
+
+        if (
+          event.error === "not-allowed" ||
+          event.error === "service-not-allowed" ||
+          event.error === "audio-capture"
+        ) {
+          setMessage(
+            `Speech recognition error: ${event.error}`
+          );
+
+          stopProtection();
+        }
+      };
+
+      recognition.onend = () => {
+        console.log("SAFETRACK: Speech recognition ended.");
+
+        // Some browsers stop recognition automatically.
+        // Restart it while monitoring remains active.
+        if (shouldContinueRef.current) {
+          clearTimeout(restartTimerRef.current);
+
+          restartTimerRef.current = setTimeout(() => {
+            startSpeechRecognition();
+          }, 700);
+        }
+      };
+
+      recognitionRef.current = recognition;
+
       shouldContinueRef.current = true;
+
+      transcriptBufferRef.current = "";
+      analysisQueueRef.current = [];
 
       previousRiskRef.current = "NORMAL";
 
       setIsListening(true);
       setIsProcessing(false);
-      setMessage("Protection is active. Listening...");
 
       setSystemStatus("NORMAL");
       setAlert(null);
 
-      startNextRecording();
+      setMessage("Starting speech recognition...");
 
-    } catch (error) {
-      console.error("MICROPHONE ERROR:", error);
+      // Start recognition.
+      startSpeechRecognition();
 
-      setMessage(
-        error.message ||
-        "Microphone permission denied or unavailable."
+      // Analyze one accumulated transcript every 90 seconds.
+      intervalRef.current = setInterval(() => {
+        if (shouldContinueRef.current) {
+          submitTranscriptWindow();
+        }
+      }, ANALYSIS_INTERVAL);
+
+      console.log(
+        "SAFETRACK: 90-second monitoring windows activated."
       );
 
+    } catch (error) {
+      console.error("START PROTECTION ERROR:", error);
+
+      shouldContinueRef.current = false;
+
       setIsListening(false);
+
+      setMessage(
+        error.message || "Unable to start speech recognition."
+      );
     }
   };
 
@@ -340,31 +417,44 @@ function App() {
   // ==========================================
 
   const stopProtection = () => {
+    // Stop collecting new speech.
     shouldContinueRef.current = false;
 
-    if (recordingTimerRef.current) {
-      clearTimeout(recordingTimerRef.current);
-      recordingTimerRef.current = null;
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
     }
 
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state === "recording"
-    ) {
-      mediaRecorderRef.current.stop();
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
     }
 
-    if (streamRef.current) {
-      streamRef.current
-        .getTracks()
-        .forEach((track) => track.stop());
+    // Stop browser speech recognition.
+    if (recognitionRef.current) {
+      const recognition = recognitionRef.current;
 
-      streamRef.current = null;
+      recognitionRef.current = null;
+
+      recognition.onresult = null;
+      recognition.onend = null;
+      recognition.onerror = null;
+
+      try {
+        recognition.stop();
+      } catch (error) {
+        console.warn(
+          "Speech recognition already stopped:",
+          error.message
+        );
+      }
     }
+
+    // Analyze the remaining transcript instead of discarding it.
+    submitTranscriptWindow();
 
     setIsListening(false);
-    setIsProcessing(false);
-    setMessage("Microphone is inactive.");
+    setMessage("Microphone monitoring stopped.");
   };
 
   // ==========================================
@@ -375,20 +465,26 @@ function App() {
     return () => {
       shouldContinueRef.current = false;
 
-      if (recordingTimerRef.current) {
-        clearTimeout(recordingTimerRef.current);
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
       }
 
-      if (
-        mediaRecorderRef.current?.state === "recording"
-      ) {
-        mediaRecorderRef.current.stop();
+      if (restartTimerRef.current) {
+        clearTimeout(restartTimerRef.current);
       }
 
-      if (streamRef.current) {
-        streamRef.current
-          .getTracks()
-          .forEach((track) => track.stop());
+      if (recognitionRef.current) {
+        const recognition = recognitionRef.current;
+
+        recognition.onresult = null;
+        recognition.onend = null;
+        recognition.onerror = null;
+
+        try {
+          recognition.stop();
+        } catch (error) {
+          console.warn("Recognition cleanup:", error.message);
+        }
       }
 
       if (audioContextRef.current) {
